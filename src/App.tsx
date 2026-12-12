@@ -1,0 +1,429 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { AdminDrawer } from './components/AdminDrawer';
+import { AdminLoginModal } from './components/AdminLoginModal';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { Header } from './components/Header';
+import { MasonryGallery } from './components/MasonryGallery';
+import { PromptDetailModal } from './components/PromptDetailModal';
+import { PromptFormModal } from './components/PromptFormModal';
+import { SearchAndFilter } from './components/SearchAndFilter';
+import {
+  changeAdminPassword,
+  clearAllDatabase,
+  createBackupPayload,
+  deleteCategoryAndReassign,
+  deletePromptRecord,
+  generateId,
+  loadInitialData,
+  restoreFromBackupJson,
+  saveAllCategories,
+  savePromptRecord,
+  verifyAdminPassword,
+} from './lib/db';
+import { Category, PromptItem, RestoreMode, ThemeMode } from './types';
+
+function getInitialTheme(): ThemeMode {
+  if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [loading, setLoading] = useState(true);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [prompts, setPrompts] = useState<PromptItem[]>([]);
+  const [isDefaultPass, setIsDefaultPass] = useState(true);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+
+  // Admin & Modal states
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [selectedPrompt, setSelectedPrompt] = useState<PromptItem | null>(null);
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [editingPrompt, setEditingPrompt] = useState<PromptItem | null>(null);
+  const [promptToDelete, setPromptToDelete] = useState<PromptItem | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('prompt_album_theme', theme);
+    } catch {
+      // ignore storage failure
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    void loadInitialData()
+      .then((data) => {
+        if (!active) return;
+        setCategories(data.categories);
+        setPrompts(data.prompts);
+        setIsDefaultPass(data.isDefaultPass);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categories) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [categories]);
+
+  const hasUncategorized = useMemo(
+    () => prompts.some((p) => !p.categoryId || !categoryMap.has(p.categoryId)),
+    [prompts, categoryMap],
+  );
+
+  // Instant inline search across ALL categories when query is entered; otherwise filter by selected category
+  const filteredPrompts = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (query) {
+      return prompts.filter((item) => {
+        const catName = item.categoryId ? (categoryMap.get(item.categoryId) || '') : '';
+        return (
+          item.title.toLowerCase().includes(query) ||
+          item.prompt.toLowerCase().includes(query) ||
+          catName.toLowerCase().includes(query)
+        );
+      });
+    }
+
+    if (selectedCategoryId === 'all') {
+      return prompts;
+    }
+    if (selectedCategoryId === 'uncategorized') {
+      return prompts.filter((p) => !p.categoryId || !categoryMap.has(p.categoryId));
+    }
+    return prompts.filter((p) => p.categoryId === selectedCategoryId);
+  }, [prompts, searchQuery, selectedCategoryId, categoryMap]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const handleVerifyAdmin = async (password: string): Promise<boolean> => {
+    const ok = await verifyAdminPassword(password);
+    if (ok) {
+      setIsAdmin(true);
+    }
+    return ok;
+  };
+
+  // --- Prompt CRUD ---
+  const handleSavePrompt = async (data: {
+    id?: string;
+    title: string;
+    prompt: string;
+    categoryId: string | null;
+    imageDataUrl: string;
+    aspectRatio: number;
+  }) => {
+    const now = Date.now();
+    if (data.id) {
+      const existing = prompts.find((p) => p.id === data.id);
+      const updated: PromptItem = {
+        id: data.id,
+        title: data.title,
+        prompt: data.prompt,
+        categoryId: data.categoryId,
+        imageDataUrl: data.imageDataUrl,
+        aspectRatio: data.aspectRatio,
+        createdAt: existing ? existing.createdAt : now,
+        updatedAt: now,
+      };
+      await savePromptRecord(updated);
+      setPrompts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      if (selectedPrompt?.id === updated.id) {
+        setSelectedPrompt(updated);
+      }
+    } else {
+      const created: PromptItem = {
+        id: generateId('prompt'),
+        title: data.title,
+        prompt: data.prompt,
+        categoryId: data.categoryId,
+        imageDataUrl: data.imageDataUrl,
+        aspectRatio: data.aspectRatio,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await savePromptRecord(created);
+      setPrompts((prev) => [created, ...prev]);
+    }
+  };
+
+  const handleConfirmDeletePrompt = async () => {
+    if (!promptToDelete) return;
+    const id = promptToDelete.id;
+    await deletePromptRecord(id);
+    setPrompts((prev) => prev.filter((p) => p.id !== id));
+    if (selectedPrompt?.id === id) {
+      setSelectedPrompt(null);
+    }
+    setPromptToDelete(null);
+  };
+
+  // --- Category CRUD & Reorder ---
+  const handleAddCategory = async (name: string) => {
+    const next: Category[] = [
+      ...categories,
+      {
+        id: generateId('cat'),
+        name,
+        order: categories.length,
+        createdAt: Date.now(),
+      },
+    ];
+    await saveAllCategories(next);
+    setCategories(next);
+  };
+
+  const handleRenameCategory = async (id: string, newName: string) => {
+    const next = categories.map((c) => (c.id === id ? { ...c, name: newName } : c));
+    await saveAllCategories(next);
+    setCategories(next);
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    const remaining = categories
+      .filter((c) => c.id !== id)
+      .map((c, idx) => ({ ...c, order: idx }));
+    const updatedPrompts = prompts.map((p) =>
+      p.categoryId === id ? { ...p, categoryId: null } : p,
+    );
+    await deleteCategoryAndReassign(id, remaining, updatedPrompts);
+    setCategories(remaining);
+    setPrompts(updatedPrompts);
+    if (selectedCategoryId === id) {
+      setSelectedCategoryId('all');
+    }
+  };
+
+  const handleReorderCategories = async (reordered: Category[]) => {
+    const normalized = reordered.map((c, idx) => ({ ...c, order: idx }));
+    setCategories(normalized);
+    await saveAllCategories(normalized);
+  };
+
+  // --- Backup / Restore / Clear ---
+  const handleExportBackup = useCallback(async () => {
+    const payload = await createBackupPayload(categories, prompts);
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const datePart = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `prompt-album-backup-${datePart}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [categories, prompts]);
+
+  const handleImportBackup = async (rawJson: string, mode: RestoreMode) => {
+    const result = await restoreFromBackupJson(rawJson, mode, categories, prompts);
+    setCategories(result.categories);
+    setPrompts(result.prompts);
+    setSelectedCategoryId('all');
+    setSearchQuery('');
+    return {
+      categoriesCount: result.categories.length,
+      promptsCount: result.prompts.length,
+    };
+  };
+
+  const handleClearAllData = async () => {
+    await clearAllDatabase();
+    setCategories([]);
+    setPrompts([]);
+    setSelectedPrompt(null);
+    setSelectedCategoryId('all');
+    setSearchQuery('');
+  };
+
+  const handleChangePassword = async (currentPass: string, newPass: string) => {
+    await changeAdminPassword(currentPass, newPass);
+    setIsDefaultPass(false);
+  };
+
+  const getCategoryLabel = (categoryId: string | null): string => {
+    if (!categoryId) return 'بدون دسته‌بندی';
+    return categoryMap.get(categoryId) || 'بدون دسته‌بندی';
+  };
+
+  return (
+    <div id="top" className="min-h-screen bg-stone-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      <Header
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        isAdmin={isAdmin}
+        onOpenAdminLogin={() => setLoginOpen(true)}
+        onOpenAdminPanel={() => setAdminDrawerOpen(true)}
+      />
+
+      <main className="pb-24">
+        <SearchAndFilter
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          categories={categories}
+          selectedCategoryId={selectedCategoryId}
+          onSelectCategory={setSelectedCategoryId}
+          hasUncategorized={hasUncategorized}
+          resultCount={filteredPrompts.length}
+          totalCount={prompts.length}
+        />
+
+        <div className="mx-auto max-w-[1680px] px-4 pt-3 sm:px-6 lg:px-8">
+          {loading ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="aspect-[3/4] animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-800/70"
+                />
+              ))}
+            </div>
+          ) : prompts.length === 0 ? (
+            <div className="mx-auto mt-10 max-w-md rounded-2xl border border-dashed border-zinc-300 bg-white/60 px-6 py-14 text-center dark:border-zinc-800 dark:bg-zinc-900/50">
+              <p className="text-base font-semibold text-zinc-800 dark:text-zinc-200">
+                آلبوم پرامپت خالی است
+              </p>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                {isAdmin
+                  ? 'برای افزودن اولین پرامپت و تصویر، روی دکمه + در پایین سمت چپ کلیک کنید.'
+                  : 'در حال حاضر پرامپتی ثبت نشده است.'}
+              </p>
+            </div>
+          ) : filteredPrompts.length === 0 ? (
+            <div className="mx-auto mt-10 max-w-md rounded-2xl border border-zinc-200 bg-white px-6 py-12 text-center dark:border-zinc-800 dark:bg-zinc-900">
+              <p className="text-base font-semibold text-zinc-800 dark:text-zinc-200">
+                نتیجه‌ای یافت نشد
+              </p>
+              <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+                پرامپتی با عبارت یا دسته‌بندی انتخاب‌شده پیدا نشد.
+              </p>
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="mt-4 h-9 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+                >
+                  پاک کردن جستجو
+                </button>
+              )}
+            </div>
+          ) : (
+            <MasonryGallery
+              prompts={filteredPrompts}
+              isAdmin={isAdmin}
+              onSelectPrompt={(item) => setSelectedPrompt(item)}
+              onEditPrompt={(item) => {
+                setEditingPrompt(item);
+                setFormModalOpen(true);
+              }}
+              onDeletePrompt={(item) => setPromptToDelete(item)}
+            />
+          )}
+        </div>
+      </main>
+
+      {/* Bottom-Left Floating Add Button (Admin Only) */}
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={() => {
+            setEditingPrompt(null);
+            setFormModalOpen(true);
+          }}
+          aria-label="افزودن پرامپت جدید"
+          title="افزودن پرامپت جدید"
+          className="fixed bottom-6 left-6 z-40 inline-flex h-13 items-center gap-2 rounded-full bg-zinc-900 px-5 text-sm font-medium text-white shadow-lg transition-transform duration-150 hover:scale-[1.03] hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+        >
+          <Plus className="h-5 w-5" />
+          <span className="hidden sm:inline">افزودن پرامپت</span>
+        </button>
+      )}
+
+      {/* Modals & Drawers */}
+      <PromptDetailModal
+        prompt={selectedPrompt}
+        categoryName={selectedPrompt ? getCategoryLabel(selectedPrompt.categoryId) : ''}
+        isAdmin={isAdmin}
+        onClose={() => setSelectedPrompt(null)}
+        onEdit={(item) => {
+          setSelectedPrompt(null);
+          setEditingPrompt(item);
+          setFormModalOpen(true);
+        }}
+        onDelete={(item) => setPromptToDelete(item)}
+      />
+
+      <AdminLoginModal
+        open={loginOpen}
+        isDefaultPass={isDefaultPass}
+        onClose={() => setLoginOpen(false)}
+        onVerify={handleVerifyAdmin}
+      />
+
+      <PromptFormModal
+        open={formModalOpen}
+        editingPrompt={editingPrompt}
+        categories={categories}
+        defaultCategoryId={
+          selectedCategoryId !== 'all' && selectedCategoryId !== 'uncategorized'
+            ? selectedCategoryId
+            : null
+        }
+        onClose={() => {
+          setFormModalOpen(false);
+          setEditingPrompt(null);
+        }}
+        onSave={handleSavePrompt}
+      />
+
+      <AdminDrawer
+        open={adminDrawerOpen}
+        categories={categories}
+        promptCount={prompts.length}
+        onClose={() => setAdminDrawerOpen(false)}
+        onLogout={() => setIsAdmin(false)}
+        onAddCategory={handleAddCategory}
+        onRenameCategory={handleRenameCategory}
+        onDeleteCategory={handleDeleteCategory}
+        onReorderCategories={handleReorderCategories}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+        onClearAllData={handleClearAllData}
+        onChangePassword={handleChangePassword}
+      />
+
+      <ConfirmDialog
+        open={Boolean(promptToDelete)}
+        title="حذف پرامپت"
+        description={
+          promptToDelete
+            ? `آیا از حذف «${promptToDelete.title}» مطمئن هستید؟`
+            : ''
+        }
+        confirmLabel="حذف پرامپت"
+        onConfirm={() => void handleConfirmDeletePrompt()}
+        onCancel={() => setPromptToDelete(null)}
+      />
+    </div>
+  );
+}

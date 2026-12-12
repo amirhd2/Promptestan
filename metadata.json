@@ -1,0 +1,6 @@
+{
+  "name": "آلبوم پرامپت | Prompt Album",
+  "description": "منبع جامع و دسته‌بندی‌شده پرامپت‌های تصویرسازی هوش مصنوعی با پشتیبانی از فونت فارسی و انگلیسی و ذخیره محلی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
