@@ -26,9 +26,14 @@ export function Header({
             e.preventDefault();
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className="text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 dark:text-zinc-50 sm:text-xl"
+          className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 dark:text-zinc-50 sm:text-xl"
         >
-          آلبوم پرامپت
+          <img
+            src="./assets/aistudio/android-chrome-192x192_dcc00ba9.png"
+            alt="لوگوی آلبوم پرامپت"
+            className="h-7 w-7 rounded-lg object-cover shadow-xs sm:h-8 sm:w-8"
+          />
+          <span>آلبوم پرامپت</span>
         </a>
 
         {/* Primary Controls */}
