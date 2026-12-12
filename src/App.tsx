@@ -5,6 +5,7 @@ import { AdminLoginModal } from './components/AdminLoginModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { MasonryGallery } from './components/MasonryGallery';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PromptDetailModal } from './components/PromptDetailModal';
 import { PromptFormModal } from './components/PromptFormModal';
 import { SearchAndFilter } from './components/SearchAndFilter';
@@ -424,6 +425,8 @@ export default function App() {
         onConfirm={() => void handleConfirmDeletePrompt()}
         onCancel={() => setPromptToDelete(null)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

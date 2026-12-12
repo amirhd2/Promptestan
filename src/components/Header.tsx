@@ -1,5 +1,6 @@
 import { Lock, Moon, Settings2, Sun } from 'lucide-react';
 import { ThemeMode } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   theme: ThemeMode;
@@ -38,6 +39,8 @@ export function Header({
 
         {/* Primary Controls */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
+
           <button
             type="button"
             onClick={onToggleTheme}
