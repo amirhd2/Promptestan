@@ -9,6 +9,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PromptDetailModal } from './components/PromptDetailModal';
 import { PromptFormModal } from './components/PromptFormModal';
 import { SearchAndFilter } from './components/SearchAndFilter';
+import { useFabScrollVisibility } from './hooks/useFabScrollVisibility';
 import {
   changeAdminPassword,
   clearAllDatabase,
@@ -68,6 +69,7 @@ export default function App() {
 
   // Admin & Modal states
   const [isAdmin, setIsAdmin] = useState<boolean>(getInitialAdminState);
+  const isFabVisible = useFabScrollVisibility();
   const [imageQualityPreset, setImageQualityPreset] = useState<ImageQualityPreset>(
     loadImageQualityPreset,
   );
@@ -516,10 +518,17 @@ export default function App() {
           }}
           aria-label="افزودن پرامپت جدید"
           title="افزودن پرامپت جدید"
-          className="fixed bottom-6 left-6 z-40 inline-flex h-13 items-center gap-2 rounded-full bg-zinc-900 px-5 text-sm font-medium text-white shadow-lg transition-transform duration-150 hover:scale-[1.03] hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+          style={{
+            bottom: 'max(1.5rem, env(safe-area-inset-bottom))',
+            left: 'max(1.5rem, env(safe-area-inset-left))',
+          }}
+          className={`fixed z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg will-change-transform transition-[transform,opacity,background-color] duration-200 ease-out hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white ${
+            isFabVisible
+              ? 'translate-y-0 scale-100 opacity-100 hover:scale-[1.04]'
+              : 'pointer-events-none translate-y-24 scale-90 opacity-0'
+          }`}
         >
-          <Plus className="h-5 w-5" />
-          <span className="hidden sm:inline">افزودن پرامپت</span>
+          <Plus className="h-6 w-6" />
         </button>
       )}
 
