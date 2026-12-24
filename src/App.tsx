@@ -522,10 +522,10 @@ export default function App() {
             bottom: 'max(1.5rem, env(safe-area-inset-bottom))',
             left: 'max(1.5rem, env(safe-area-inset-left))',
           }}
-          className={`fixed z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg will-change-transform transition-[transform,opacity,background-color] duration-200 ease-out hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white ${
+          className={`fixed z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg will-change-transform transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white ${
             isFabVisible
-              ? 'translate-y-0 scale-100 opacity-100 hover:scale-[1.04]'
-              : 'pointer-events-none translate-y-24 scale-90 opacity-0'
+              ? 'translate-y-0'
+              : 'pointer-events-none translate-y-[calc(100%+2.5rem+env(safe-area-inset-bottom))]'
           }`}
         >
           <Plus className="h-6 w-6" />

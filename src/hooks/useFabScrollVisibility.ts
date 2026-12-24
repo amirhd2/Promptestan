@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Controls Floating Action Button visibility based on vertical scroll direction:
+ * Controls Floating Action Button visibility based on page movement:
  * - Always visible at the very top of the page (scrollY <= 8)
- * - Hides immediately when scrolling up (scrollY decreasing)
- * - Reappears immediately when scrolling down even by a small amount (scrollY increasing >= 2px)
+ * - Hides smoothly when the page moves up (scrollY increasing / reading further down)
+ * - Reappears smoothly when the page moves down even slightly (scrollY decreasing / returning toward top)
  * Ignores mobile rubber-band overscroll bounce at the top and bottom edges.
  */
 export function useFabScrollVisibility(): boolean {
@@ -32,13 +32,13 @@ export function useFabScrollVisibility(): boolean {
         return;
       }
 
-      if (delta >= 2) {
-        // Scrolling down even slightly -> show FAB
-        setVisible(true);
-        lastScrollYRef.current = currentY;
-      } else if (delta <= -3) {
-        // Scrolling up -> hide FAB
+      if (delta >= 3) {
+        // Page moving up (scrolling deeper down) -> hide FAB
         setVisible(false);
+        lastScrollYRef.current = currentY;
+      } else if (delta <= -2) {
+        // Page moving down even slightly (scrolling back up) -> show FAB
+        setVisible(true);
         lastScrollYRef.current = currentY;
       }
     };
