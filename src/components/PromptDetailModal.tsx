@@ -1,9 +1,24 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, ImageOff, Pencil, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ImageOff,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  detectActiveSlideIndex,
+  getPromptImages,
+  scrollCarouselToIndex,
+} from '../lib/promptImages';
 import { PromptItem } from '../types';
 
 interface PromptDetailModalProps {
   prompt: PromptItem | null;
+  initialImageIndex?: number;
   categoryName: string;
   isAdmin: boolean;
   onClose: () => void;
@@ -13,6 +28,7 @@ interface PromptDetailModalProps {
 
 export function PromptDetailModal({
   prompt,
+  initialImageIndex = 0,
   categoryName,
   isAdmin,
   onClose,
@@ -20,25 +36,76 @@ export function PromptDetailModal({
   onDelete,
 }: PromptDetailModalProps) {
   const [copied, setCopied] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [activeIndex, setActiveIndex] = useState(0);
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
+
+  const images = useMemo(() => (prompt ? getPromptImages(prompt) : []), [prompt]);
+  const isMulti = images.length > 1;
 
   useEffect(() => {
     setCopied(false);
-    setImgError(false);
-  }, [prompt?.id]);
+    setBrokenImages({});
+    const clamped = Math.max(0, Math.min(Math.max(0, images.length - 1), initialImageIndex));
+    setActiveIndex(clamped);
+
+    if (clamped > 0 && carouselRef.current) {
+      requestAnimationFrame(() => {
+        if (carouselRef.current) {
+          scrollCarouselToIndex(carouselRef.current, clamped, 'auto');
+        }
+      });
+    } else if (carouselRef.current) {
+      carouselRef.current.scrollLeft = 0;
+    }
+  }, [prompt?.id, initialImageIndex, images.length]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const goToSlide = (targetIdx: number) => {
+    const bounded = Math.max(0, Math.min(images.length - 1, targetIdx));
+    setActiveIndex(bounded);
+    if (carouselRef.current) {
+      scrollCarouselToIndex(carouselRef.current, bounded, 'smooth');
+    }
+  };
 
   useEffect(() => {
     if (!prompt) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
+      } else if (isMulti && e.key === 'ArrowLeft') {
+        // In RTL, ArrowLeft advances to the next slide
+        goToSlide(activeIndex + 1);
+      } else if (isMulti && e.key === 'ArrowRight') {
+        // In RTL, ArrowRight returns to the previous slide
+        goToSlide(activeIndex - 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [prompt, onClose]);
+  }, [prompt, onClose, isMulti, activeIndex, images.length]);
 
   if (!prompt) return null;
+
+  const handleScroll = () => {
+    if (!carouselRef.current) return;
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      if (!carouselRef.current) return;
+      setActiveIndex(detectActiveSlideIndex(carouselRef.current));
+    });
+  };
 
   const handleCopy = async () => {
     try {
@@ -46,7 +113,6 @@ export function PromptDetailModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback copy
       const textarea = document.createElement('textarea');
       textarea.value = prompt.prompt;
       textarea.style.position = 'fixed';
@@ -76,6 +142,15 @@ export function PromptDetailModal({
         <div className="flex items-center justify-between gap-4 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800 sm:px-6">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>{categoryName}</span>
+            {isMulti && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  تصویر {(activeIndex + 1).toLocaleString('fa-IR')} از{' '}
+                  {images.length.toLocaleString('fa-IR')}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -111,25 +186,93 @@ export function PromptDetailModal({
           </div>
         </div>
 
-        {/* Scrollable Content: Full Image on Top, Prompt Below */}
+        {/* Scrollable Content: Full Image Carousel on Top, Prompt Below */}
         <div className="overflow-y-auto p-4 sm:p-6">
-          {/* Full Image Display */}
-          <div className="flex w-full items-center justify-center overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-950">
-            {imgError ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-20 text-zinc-400">
-                <ImageOff className="h-8 w-8" />
-                <span className="text-sm">تصویر در دسترس نیست</span>
-              </div>
-            ) : (
-              <img
-                src={prompt.imageDataUrl}
-                alt={prompt.title}
-                referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
-                className="max-h-[62vh] w-auto max-w-full object-contain"
-              />
+          {/* Full Image Display / Multi-image Horizontal Carousel */}
+          <div className="relative overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-950">
+            <div
+              ref={carouselRef}
+              onScroll={isMulti ? handleScroll : undefined}
+              className={`no-scrollbar flex w-full ${
+                isMulti ? 'snap-x snap-mandatory overflow-x-auto overscroll-x-contain' : ''
+              }`}
+            >
+              {images.map((img, idx) => (
+                <div
+                  key={img.id}
+                  className="flex min-h-[220px] w-full shrink-0 snap-center snap-always items-center justify-center"
+                >
+                  {brokenImages[img.id] ? (
+                    <div className="flex flex-col items-center justify-center gap-2 py-20 text-zinc-400">
+                      <ImageOff className="h-8 w-8" />
+                      <span className="text-sm">تصویر در دسترس نیست</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={img.dataUrl}
+                      alt={`${prompt.title} - تصویر ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setBrokenImages((prev) => ({ ...prev, [img.id]: true }))
+                      }
+                      className="max-h-[60vh] w-auto max-w-full object-contain"
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {isMulti && (
+              <>
+                {activeIndex > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => goToSlide(activeIndex - 1)}
+                    aria-label="تصویر قبلی"
+                    className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-zinc-950/65 text-white shadow-md backdrop-blur-xs transition-colors hover:bg-zinc-950/85"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                )}
+                {activeIndex < images.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={() => goToSlide(activeIndex + 1)}
+                    aria-label="تصویر بعدی"
+                    className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-zinc-950/65 text-white shadow-md backdrop-blur-xs transition-colors hover:bg-zinc-950/85"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                )}
+              </>
             )}
           </div>
+
+          {/* Thumbnail Strip when multiple images exist */}
+          {isMulti && (
+            <div className="no-scrollbar mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+              {images.map((img, idx) => (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => goToSlide(idx)}
+                  aria-label={`نمایش تصویر ${idx + 1}`}
+                  className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border-2 transition-all sm:h-16 sm:w-16 ${
+                    idx === activeIndex
+                      ? 'border-zinc-900 ring-1 ring-zinc-900/20 dark:border-zinc-100 dark:ring-zinc-100/20'
+                      : 'border-transparent opacity-65 hover:opacity-100'
+                  }`}
+                >
+                  <img
+                    src={img.dataUrl}
+                    alt={`بندانگشتی ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Title + Prompt Text + Copy Action */}
           <div className="mt-5 space-y-4">

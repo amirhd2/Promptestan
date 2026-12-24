@@ -1,21 +1,37 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { ImagePlus, Loader2, Upload, X } from 'lucide-react';
-import { optimizeImageFile } from '../lib/imageUtils';
-import { Category, PromptItem } from '../types';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  ImagePlus,
+  Loader2,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { generateId } from '../lib/db';
+import {
+  calcSavingsPercent,
+  formatBytesFa,
+  IMAGE_QUALITY_PRESETS,
+  optimizeImageFile,
+} from '../lib/imageUtils';
+import { getPromptImages } from '../lib/promptImages';
+import { Category, ImageQualityPreset, PromptImage, PromptItem } from '../types';
 
 interface PromptFormModalProps {
   open: boolean;
   editingPrompt: PromptItem | null;
   categories: Category[];
   defaultCategoryId: string | null;
+  imageQualityPreset: ImageQualityPreset;
   onClose: () => void;
   onSave: (data: {
     id?: string;
     title: string;
     prompt: string;
     categoryId: string | null;
-    imageDataUrl: string;
-    aspectRatio: number;
+    images: PromptImage[];
   }) => Promise<void>;
 }
 
@@ -24,14 +40,20 @@ export function PromptFormModal({
   editingPrompt,
   categories,
   defaultCategoryId,
+  imageQualityPreset,
   onClose,
   onSave,
 }: PromptFormModalProps) {
   const [title, setTitle] = useState('');
   const [promptText, setPromptText] = useState('');
   const [categoryId, setCategoryId] = useState<string>('');
-  const [imageDataUrl, setImageDataUrl] = useState('');
-  const [aspectRatio, setAspectRatio] = useState(1);
+  const [images, setImages] = useState<PromptImage[]>([]);
+  const [previewImage, setPreviewImage] = useState<PromptImage | null>(null);
+  const [uploadSummary, setUploadSummary] = useState<{
+    count: number;
+    before: number;
+    after: number;
+  } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [processingImage, setProcessingImage] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -44,15 +66,15 @@ export function PromptFormModal({
       setTitle(editingPrompt.title);
       setPromptText(editingPrompt.prompt);
       setCategoryId(editingPrompt.categoryId || '');
-      setImageDataUrl(editingPrompt.imageDataUrl);
-      setAspectRatio(editingPrompt.aspectRatio || 1);
+      setImages(getPromptImages(editingPrompt));
     } else {
       setTitle('');
       setPromptText('');
       setCategoryId(defaultCategoryId || (categories[0]?.id ?? ''));
-      setImageDataUrl('');
-      setAspectRatio(1);
+      setImages([]);
     }
+    setPreviewImage(null);
+    setUploadSummary(null);
     setError('');
     setIsDragging(false);
     setProcessingImage(false);
@@ -61,32 +83,59 @@ export function PromptFormModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (previewImage) {
+          setPreviewImage(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, previewImage]);
 
   if (!open) return null;
 
-  const processFile = async (file: File) => {
+  const processFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) {
+      setError('فایل انتخاب‌شده تصویر معتبری نیست.');
+      return;
+    }
+
     setError('');
     setProcessingImage(true);
     try {
-      const result = await optimizeImageFile(file);
-      setImageDataUrl(result.dataUrl);
-      setAspectRatio(result.aspectRatio);
+      const processed: PromptImage[] = [];
+      let totalBefore = 0;
+      let totalAfter = 0;
+      for (const file of files) {
+        const result = await optimizeImageFile(file, imageQualityPreset);
+        totalBefore += result.originalBytes;
+        totalAfter += result.optimizedBytes;
+        processed.push({
+          id: generateId('img'),
+          dataUrl: result.dataUrl,
+          aspectRatio: result.aspectRatio,
+        });
+      }
+      setImages((prev) => [...prev, ...processed]);
+      setUploadSummary((prev) => ({
+        count: (prev?.count ?? 0) + processed.length,
+        before: (prev?.before ?? 0) + totalBefore,
+        after: (prev?.after ?? 0) + totalAfter,
+      }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطا در پردازش تصویر.');
+      setError(err instanceof Error ? err.message : 'خطا در پردازش تصاویر.');
     } finally {
       setProcessingImage(false);
     }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      void processFile(file);
+    if (e.target.files && e.target.files.length > 0) {
+      void processFiles(e.target.files);
     }
     e.target.value = '';
   };
@@ -94,10 +143,37 @@ export function PromptFormModal({
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void processFile(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void processFiles(e.dataTransfer.files);
     }
+  };
+
+  const handleRemoveImage = (id: string) => {
+    setImages((prev) => prev.filter((img) => img.id !== id));
+    if (previewImage?.id === id) {
+      setPreviewImage(null);
+    }
+  };
+
+  const handleMoveImage = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= images.length) return;
+    setImages((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleSetPrimary = (index: number) => {
+    if (index === 0) return;
+    setImages((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.unshift(moved);
+      return copy;
+    });
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -110,8 +186,8 @@ export function PromptFormModal({
       setError('لطفاً متن پرامپت را وارد کنید.');
       return;
     }
-    if (!imageDataUrl) {
-      setError('لطفاً یک فایل تصویری انتخاب کنید.');
+    if (images.length === 0) {
+      setError('لطفاً حداقل یک فایل تصویری انتخاب کنید.');
       return;
     }
 
@@ -123,8 +199,7 @@ export function PromptFormModal({
         title: title.trim(),
         prompt: promptText.trim(),
         categoryId: categoryId || null,
-        imageDataUrl,
-        aspectRatio,
+        images,
       });
       onClose();
     } catch (err) {
@@ -163,11 +238,19 @@ export function PromptFormModal({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-5">
-          {/* Image Upload Zone */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-zinc-800 dark:text-zinc-200">
-              فایل تصویری
-            </label>
+          {/* Multi-Image Upload & Manager */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                فایل‌های تصویری
+              </label>
+              {images.length > 0 && (
+                <span className="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                  {images.length.toLocaleString('fa-IR')} تصویر
+                </span>
+              )}
+            </div>
+
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -180,47 +263,138 @@ export function PromptFormModal({
                 isDragging
                   ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20'
                   : 'border-zinc-300 bg-stone-50 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:border-zinc-600'
-              } ${imageDataUrl ? 'p-3' : 'px-6 py-10'}`}
+              } ${images.length > 0 ? 'px-4 py-4' : 'px-6 py-9'}`}
             >
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 onChange={handleFileChange}
                 className="hidden"
               />
 
               {processingImage ? (
-                <div className="flex flex-col items-center gap-2 py-8 text-zinc-500">
-                  <Loader2 className="h-7 w-7 animate-spin" />
-                  <span className="text-sm">در حال بهینه‌سازی تصویر...</span>
-                </div>
-              ) : imageDataUrl ? (
-                <div className="relative w-full">
-                  <img
-                    src={imageDataUrl}
-                    alt="پیش‌نمایش تصویر"
-                    className="mx-auto max-h-64 w-auto rounded-xl object-contain"
-                  />
-                  <div className="mt-3 flex items-center justify-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>برای تغییر تصویر کلیک کنید یا فایل جدید بکشید</span>
-                  </div>
+                <div className="flex items-center gap-2.5 py-2 text-zinc-500">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span className="text-sm">در حال بهینه‌سازی تصاویر...</span>
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-2 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-zinc-200/70 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                    <ImagePlus className="h-6 w-6" />
+                <div className="flex flex-col items-center gap-1.5 text-center">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-200/70 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                    <ImagePlus className="h-5 w-5" />
                   </div>
                   <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    تصویر را اینجا بکشید و رها کنید، یا برای انتخاب کلیک کنید
+                    {images.length > 0
+                      ? 'افزودن تصویر جدید (انتخاب تکی یا چندتایی)'
+                      : 'یک یا چند تصویر را اینجا بکشید، یا برای انتخاب کلیک کنید'}
                   </p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    تصاویر به صورت خودکار برای ذخیره محلی بهینه‌سازی می‌شوند
+                    تبدیل خودکار به WebP ({IMAGE_QUALITY_PRESETS[imageQualityPreset].label} ·{' '}
+                    {IMAGE_QUALITY_PRESETS[imageQualityPreset].description})
                   </p>
                 </div>
               )}
             </div>
+
+            {uploadSummary && uploadSummary.before > 0 && (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 tabular-nums dark:border-emerald-900/50 dark:bg-emerald-950/35 dark:text-emerald-200">
+                بهینه‌سازی WebP: {formatBytesFa(uploadSummary.before)} ←{' '}
+                {formatBytesFa(uploadSummary.after)}
+                {uploadSummary.after < uploadSummary.before
+                  ? ` (${calcSavingsPercent(uploadSummary.before, uploadSummary.after).toLocaleString('fa-IR')}٪ کاهش حجم)`
+                  : ' (بهینه شده)'}
+              </p>
+            )}
+
+            {/* Attached Images Management Grid */}
+            {images.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {images.map((img, idx) => (
+                  <div
+                    key={img.id}
+                    className="group relative overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewImage(img)}
+                      className="block aspect-square w-full overflow-hidden"
+                      title="مشاهده تصویر"
+                    >
+                      <img
+                        src={img.dataUrl}
+                        alt={`تصویر ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+
+                    {/* Primary Badge or Set-Primary action */}
+                    {idx === 0 ? (
+                      <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-zinc-950/75 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                        کاور اصلی
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSetPrimary(idx)}
+                        title="انتخاب به عنوان تصویر اول"
+                        aria-label="انتخاب به عنوان تصویر اول"
+                        className="absolute top-1.5 right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950/65 text-white backdrop-blur-xs hover:bg-zinc-950/90"
+                      >
+                        <Star className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    {/* Top-left Quick Delete */}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(img.id)}
+                      title="حذف این تصویر"
+                      aria-label={`حذف تصویر ${idx + 1}`}
+                      className="absolute top-1.5 left-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/92 text-rose-600 shadow-xs backdrop-blur-xs hover:bg-rose-50 dark:bg-zinc-900/92 dark:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+
+                    {/* Bottom Controls: View & Reorder */}
+                    <div className="flex items-center justify-between border-t border-zinc-200/80 bg-white px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewImage(img)}
+                        aria-label={`مشاهده تصویر ${idx + 1}`}
+                        className="inline-flex h-6 items-center gap-1 rounded px-1 text-[11px] text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                      >
+                        <Eye className="h-3 w-3" />
+                        <span>مشاهده</span>
+                      </button>
+
+                      {images.length > 1 && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveImage(idx, -1)}
+                            aria-label="جابه جایی به قبل"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === images.length - 1}
+                            onClick={() => handleMoveImage(idx, 1)}
+                            aria-label="جابه جایی به بعد"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Title + Category */}
@@ -239,7 +413,7 @@ export function PromptFormModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="مثلاً: پرتره سینمایی کنار پنجره"
-                className="h-11 w-full rounded-xl border border-zinc-200 bg-stone-50 px-3.5 text-sm text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500"
+                className="h-11 w-full rounded-xl border border-zinc-200 bg-stone-50 px-3.5 text-base text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500 sm:text-sm"
               />
             </div>
 
@@ -254,7 +428,7 @@ export function PromptFormModal({
                 id="prompt-category-select"
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="h-11 w-full rounded-xl border border-zinc-200 bg-stone-50 px-3.5 text-sm text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500"
+                className="h-11 w-full rounded-xl border border-zinc-200 bg-stone-50 px-3.5 text-base text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500 sm:text-sm"
               >
                 <option value="">بدون دسته‌بندی</option>
                 {categories.map((cat) => (
@@ -281,7 +455,7 @@ export function PromptFormModal({
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
               placeholder="متن پرامپت فارسی یا انگلیسی را اینجا وارد کنید..."
-              className="w-full rounded-xl border border-zinc-200 bg-stone-50 p-3.5 text-sm leading-relaxed text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500"
+              className="w-full rounded-xl border border-zinc-200 bg-stone-50 p-3.5 text-base leading-relaxed text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500 sm:text-sm"
             />
           </div>
 
@@ -310,6 +484,38 @@ export function PromptFormModal({
           </div>
         </form>
       </div>
+
+      {/* Inline Full-Image Preview Overlay */}
+      {previewImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="پیش‌نمایش کامل تصویر"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/88 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPreviewImage(null);
+          }}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPreviewImage(null);
+            }}
+            aria-label="بستن پیش‌نمایش"
+            className="absolute top-4 left-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-zinc-900/80 text-white hover:bg-zinc-800"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={previewImage.dataUrl}
+            alt="پیش‌نمایش کامل"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88vh] max-w-full rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

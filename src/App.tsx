@@ -22,7 +22,32 @@ import {
   savePromptRecord,
   verifyAdminPassword,
 } from './lib/db';
-import { Category, PromptItem, RestoreMode, ThemeMode } from './types';
+import {
+  loadImageQualityPreset,
+  optimizeImageDataUrl,
+  saveImageQualityPreset,
+} from './lib/imageUtils';
+import { computeArchiveStorageStats, getPromptImages } from './lib/promptImages';
+import {
+  BatchOptimizeProgress,
+  Category,
+  ImageQualityPreset,
+  PromptImage,
+  PromptItem,
+  RestoreMode,
+  ThemeMode,
+} from './types';
+
+const ADMIN_SESSION_KEY = 'prompt_album_admin_session';
+
+function getInitialAdminState(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(ADMIN_SESSION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function getInitialTheme(): ThemeMode {
   if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
@@ -42,10 +67,14 @@ export default function App() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
 
   // Admin & Modal states
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(getInitialAdminState);
+  const [imageQualityPreset, setImageQualityPreset] = useState<ImageQualityPreset>(
+    loadImageQualityPreset,
+  );
   const [loginOpen, setLoginOpen] = useState(false);
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [selectedPrompt, setSelectedPrompt] = useState<PromptItem | null>(null);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState<PromptItem | null>(null);
   const [promptToDelete, setPromptToDelete] = useState<PromptItem | null>(null);
@@ -89,6 +118,8 @@ export default function App() {
     [prompts, categoryMap],
   );
 
+  const archiveStats = useMemo(() => computeArchiveStorageStats(prompts), [prompts]);
+
   // Instant inline search across ALL categories when query is entered; otherwise filter by selected category
   const filteredPrompts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -120,8 +151,22 @@ export default function App() {
     const ok = await verifyAdminPassword(password);
     if (ok) {
       setIsAdmin(true);
+      try {
+        localStorage.setItem(ADMIN_SESSION_KEY, 'true');
+      } catch {
+        // ignore storage failure
+      }
     }
     return ok;
+  };
+
+  const handleLogoutAdmin = () => {
+    setIsAdmin(false);
+    try {
+      localStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      // ignore storage failure
+    }
   };
 
   // --- Prompt CRUD ---
@@ -130,10 +175,14 @@ export default function App() {
     title: string;
     prompt: string;
     categoryId: string | null;
-    imageDataUrl: string;
-    aspectRatio: number;
+    images: PromptImage[];
   }) => {
     const now = Date.now();
+    const primary = data.images[0];
+    if (!primary) {
+      throw new Error('لطفاً حداقل یک فایل تصویری انتخاب کنید.');
+    }
+
     if (data.id) {
       const existing = prompts.find((p) => p.id === data.id);
       const updated: PromptItem = {
@@ -141,8 +190,9 @@ export default function App() {
         title: data.title,
         prompt: data.prompt,
         categoryId: data.categoryId,
-        imageDataUrl: data.imageDataUrl,
-        aspectRatio: data.aspectRatio,
+        imageDataUrl: primary.dataUrl,
+        aspectRatio: primary.aspectRatio,
+        images: data.images,
         createdAt: existing ? existing.createdAt : now,
         updatedAt: now,
       };
@@ -157,8 +207,9 @@ export default function App() {
         title: data.title,
         prompt: data.prompt,
         categoryId: data.categoryId,
-        imageDataUrl: data.imageDataUrl,
-        aspectRatio: data.aspectRatio,
+        imageDataUrl: primary.dataUrl,
+        aspectRatio: primary.aspectRatio,
+        images: data.images,
         createdAt: now,
         updatedAt: now,
       };
@@ -236,8 +287,114 @@ export default function App() {
     URL.revokeObjectURL(url);
   }, [categories, prompts]);
 
-  const handleImportBackup = async (rawJson: string, mode: RestoreMode) => {
-    const result = await restoreFromBackupJson(rawJson, mode, categories, prompts);
+  const handleChangeImageQualityPreset = (preset: ImageQualityPreset) => {
+    setImageQualityPreset(preset);
+    saveImageQualityPreset(preset);
+  };
+
+  const handleBulkOptimizeArchive = async (
+    preset: ImageQualityPreset,
+    shouldCancel: () => boolean,
+    onProgress: (progress: BatchOptimizeProgress) => void,
+  ): Promise<BatchOptimizeProgress> => {
+    const snapshot = [...prompts];
+    const totalPrompts = snapshot.length;
+    let processedPrompts = 0;
+    let optimizedImages = 0;
+    let skippedImages = 0;
+    let bytesBefore = 0;
+    let bytesAfter = 0;
+    let cancelled = false;
+
+    for (const item of snapshot) {
+      if (shouldCancel()) {
+        cancelled = true;
+        break;
+      }
+
+      const sourceImages = getPromptImages(item);
+      const nextImages: PromptImage[] = [];
+      let itemChanged = false;
+
+      for (const img of sourceImages) {
+        if (shouldCancel()) {
+          cancelled = true;
+          break;
+        }
+        try {
+          const res = await optimizeImageDataUrl(img.dataUrl, preset);
+          bytesBefore += res.originalBytes;
+          bytesAfter += res.optimizedBytes;
+          if (res.didOptimize) {
+            optimizedImages += 1;
+            itemChanged = true;
+          } else {
+            skippedImages += 1;
+          }
+          nextImages.push({
+            id: img.id,
+            dataUrl: res.dataUrl,
+            aspectRatio: res.aspectRatio > 0 ? res.aspectRatio : img.aspectRatio,
+          });
+        } catch {
+          skippedImages += 1;
+          nextImages.push(img);
+        }
+      }
+
+      if (cancelled) {
+        break;
+      }
+
+      if (itemChanged && nextImages.length > 0) {
+        const primary = nextImages[0];
+        const updatedRecord: PromptItem = {
+          ...item,
+          imageDataUrl: primary.dataUrl,
+          aspectRatio: primary.aspectRatio,
+          images: nextImages,
+          updatedAt: Date.now(),
+        };
+        await savePromptRecord(updatedRecord);
+        setPrompts((prev) => prev.map((p) => (p.id === updatedRecord.id ? updatedRecord : p)));
+        setSelectedPrompt((prev) => (prev?.id === updatedRecord.id ? updatedRecord : prev));
+      }
+
+      processedPrompts += 1;
+      onProgress({
+        processedPrompts,
+        totalPrompts,
+        optimizedImages,
+        skippedImages,
+        bytesBefore,
+        bytesAfter,
+        cancelled: false,
+      });
+
+      // Yield briefly to keep UI responsive on mobile/tablet during large batches
+      await new Promise<void>((resolve) => setTimeout(resolve, 16));
+    }
+
+    return {
+      processedPrompts,
+      totalPrompts,
+      optimizedImages,
+      skippedImages,
+      bytesBefore,
+      bytesAfter,
+      cancelled,
+    };
+  };
+
+  const handleImportBackup = async (
+    rawJson: string,
+    mode: RestoreMode,
+    optimizeImages: boolean,
+  ) => {
+    const result = await restoreFromBackupJson(rawJson, mode, categories, prompts, {
+      optimizeImages,
+      preset: imageQualityPreset,
+    });
     setCategories(result.categories);
     setPrompts(result.prompts);
     setSelectedCategoryId('all');
@@ -245,6 +402,9 @@ export default function App() {
     return {
       categoriesCount: result.categories.length,
       promptsCount: result.prompts.length,
+      optimizedImages: result.optimizedImages,
+      bytesBefore: result.bytesBefore,
+      bytesAfter: result.bytesAfter,
     };
   };
 
@@ -332,7 +492,10 @@ export default function App() {
             <MasonryGallery
               prompts={filteredPrompts}
               isAdmin={isAdmin}
-              onSelectPrompt={(item) => setSelectedPrompt(item)}
+              onSelectPrompt={(item, imageIndex = 0) => {
+                setSelectedImageIndex(imageIndex);
+                setSelectedPrompt(item);
+              }}
               onEditPrompt={(item) => {
                 setEditingPrompt(item);
                 setFormModalOpen(true);
@@ -363,6 +526,7 @@ export default function App() {
       {/* Modals & Drawers */}
       <PromptDetailModal
         prompt={selectedPrompt}
+        initialImageIndex={selectedImageIndex}
         categoryName={selectedPrompt ? getCategoryLabel(selectedPrompt.categoryId) : ''}
         isAdmin={isAdmin}
         onClose={() => setSelectedPrompt(null)}
@@ -390,6 +554,7 @@ export default function App() {
             ? selectedCategoryId
             : null
         }
+        imageQualityPreset={imageQualityPreset}
         onClose={() => {
           setFormModalOpen(false);
           setEditingPrompt(null);
@@ -401,8 +566,12 @@ export default function App() {
         open={adminDrawerOpen}
         categories={categories}
         promptCount={prompts.length}
+        archiveStats={archiveStats}
+        imageQualityPreset={imageQualityPreset}
+        onChangeImageQualityPreset={handleChangeImageQualityPreset}
+        onBulkOptimizeArchive={handleBulkOptimizeArchive}
         onClose={() => setAdminDrawerOpen(false)}
-        onLogout={() => setIsAdmin(false)}
+        onLogout={handleLogoutAdmin}
         onAddCategory={handleAddCategory}
         onRenameCategory={handleRenameCategory}
         onDeleteCategory={handleDeleteCategory}

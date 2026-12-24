@@ -10,6 +10,17 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Prevent automatic viewport zoom when focusing inputs on mobile & tablet */
+  @media (pointer: coarse), (max-width: 1024px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 
   /* Optical compensation for light text on dark backgrounds */

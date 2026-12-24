@@ -1,6 +1,14 @@
 import { SEED_CATEGORIES, SEED_PROMPTS } from '../data/seed';
-import { BackupPayload, Category, PromptItem, RestoreMode } from '../types';
-import { measureImageAspectRatio, urlToDataUrl } from './imageUtils';
+import {
+  BackupPayload,
+  Category,
+  ImageQualityPreset,
+  PromptImage,
+  PromptItem,
+  RestoreMode,
+} from '../types';
+import { measureImageAspectRatio, optimizeImageDataUrl, urlToDataUrl } from './imageUtils';
+import { getPromptImages } from './promptImages';
 
 const DB_NAME = 'prompt_album_db';
 const DB_VERSION = 1;
@@ -222,10 +230,22 @@ export async function createBackupPayload(
   prompts: PromptItem[],
 ): Promise<BackupPayload> {
   const portablePrompts = await Promise.all(
-    prompts.map(async (item) => ({
-      ...item,
-      imageDataUrl: await urlToDataUrl(item.imageDataUrl),
-    })),
+    prompts.map(async (item) => {
+      const sourceImages = getPromptImages(item);
+      const portableImages: PromptImage[] = await Promise.all(
+        sourceImages.map(async (img) => ({
+          ...img,
+          dataUrl: await urlToDataUrl(img.dataUrl),
+        })),
+      );
+      const primary = portableImages[0];
+      return {
+        ...item,
+        imageDataUrl: primary ? primary.dataUrl : await urlToDataUrl(item.imageDataUrl),
+        aspectRatio: primary ? primary.aspectRatio : item.aspectRatio,
+        images: portableImages,
+      };
+    }),
   );
 
   return {
@@ -237,12 +257,24 @@ export async function createBackupPayload(
   };
 }
 
+export interface RestoreResult {
+  categories: Category[];
+  prompts: PromptItem[];
+  optimizedImages: number;
+  bytesBefore: number;
+  bytesAfter: number;
+}
+
 export async function restoreFromBackupJson(
   rawText: string,
   mode: RestoreMode,
   existingCategories: Category[],
   existingPrompts: PromptItem[],
-): Promise<{ categories: Category[]; prompts: PromptItem[] }> {
+  options?: {
+    optimizeImages?: boolean;
+    preset?: ImageQualityPreset;
+  },
+): Promise<RestoreResult> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -272,23 +304,80 @@ export async function restoreFromBackupJson(
   }
   incomingCategories.sort((a, b) => a.order - b.order);
 
+  const shouldOptimize = Boolean(options?.optimizeImages);
+  const preset: ImageQualityPreset = options?.preset ?? 'balanced';
+  let optimizedImages = 0;
+  let bytesBefore = 0;
+  let bytesAfter = 0;
+
   const incomingPrompts: PromptItem[] = [];
   for (const raw of obj.prompts as Partial<PromptItem>[]) {
     if (!raw || typeof raw.title !== 'string' || typeof raw.prompt !== 'string') continue;
-    if (typeof raw.imageDataUrl !== 'string' || !raw.imageDataUrl.trim()) continue;
 
-    const aspectRatio =
-      typeof raw.aspectRatio === 'number' && raw.aspectRatio > 0
-        ? raw.aspectRatio
-        : await measureImageAspectRatio(raw.imageDataUrl);
+    const rawImages: Array<{ id?: string; dataUrl: string; aspectRatio?: number }> = [];
+
+    if (Array.isArray(raw.images) && raw.images.length > 0) {
+      for (const rawImg of raw.images as Partial<PromptImage>[]) {
+        if (!rawImg || typeof rawImg.dataUrl !== 'string' || !rawImg.dataUrl.trim()) continue;
+        rawImages.push({
+          id: typeof rawImg.id === 'string' && rawImg.id.trim() ? rawImg.id : undefined,
+          dataUrl: rawImg.dataUrl,
+          aspectRatio: rawImg.aspectRatio,
+        });
+      }
+    }
+
+    if (rawImages.length === 0 && typeof raw.imageDataUrl === 'string' && raw.imageDataUrl.trim()) {
+      rawImages.push({
+        dataUrl: raw.imageDataUrl,
+        aspectRatio: raw.aspectRatio,
+      });
+    }
+
+    if (rawImages.length === 0) continue;
+
+    const normalizedImages: PromptImage[] = [];
+    for (const candidate of rawImages) {
+      if (shouldOptimize) {
+        try {
+          const opt = await optimizeImageDataUrl(candidate.dataUrl, preset);
+          bytesBefore += opt.originalBytes;
+          bytesAfter += opt.optimizedBytes;
+          if (opt.didOptimize) {
+            optimizedImages += 1;
+          }
+          normalizedImages.push({
+            id: candidate.id || generateId('img'),
+            dataUrl: opt.dataUrl,
+            aspectRatio: opt.aspectRatio > 0 ? opt.aspectRatio : candidate.aspectRatio || 1,
+          });
+          continue;
+        } catch {
+          // Fall back to original image if optimization fails on an edge-case format
+        }
+      }
+
+      const imgAspect =
+        typeof candidate.aspectRatio === 'number' && candidate.aspectRatio > 0
+          ? candidate.aspectRatio
+          : await measureImageAspectRatio(candidate.dataUrl);
+      normalizedImages.push({
+        id: candidate.id || generateId('img'),
+        dataUrl: candidate.dataUrl,
+        aspectRatio: imgAspect,
+      });
+    }
+
+    const primary = normalizedImages[0];
 
     incomingPrompts.push({
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : generateId('prompt'),
       title: raw.title.trim(),
       prompt: raw.prompt.trim(),
       categoryId: typeof raw.categoryId === 'string' ? raw.categoryId : null,
-      imageDataUrl: raw.imageDataUrl,
-      aspectRatio,
+      imageDataUrl: primary.dataUrl,
+      aspectRatio: primary.aspectRatio,
+      images: normalizedImages,
       createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     });
@@ -360,7 +449,13 @@ export async function restoreFromBackupJson(
   await setMeta(db, 'initialized', true);
   db.close();
 
-  return { categories: finalCategories, prompts: finalPrompts };
+  return {
+    categories: finalCategories,
+    prompts: finalPrompts,
+    optimizedImages,
+    bytesBefore,
+    bytesAfter,
+  };
 }
 
 export async function verifyAdminPassword(password: string): Promise<boolean> {
