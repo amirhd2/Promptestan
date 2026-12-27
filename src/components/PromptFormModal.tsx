@@ -472,7 +472,9 @@ export function PromptFormModal({
                 type="button"
                 disabled={!promptText.trim()}
                 onClick={handleCopyPrompt}
-                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                aria-label={copiedPrompt ? 'کپی شد' : 'کپی پرامپت'}
+                title={copiedPrompt ? 'کپی شد' : 'کپی پرامپت'}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-xs font-medium transition-colors disabled:opacity-40 sm:h-7 sm:w-auto sm:gap-1 sm:px-2.5 ${
                   copiedPrompt
                     ? 'bg-emerald-600 text-white'
                     : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700'
@@ -481,12 +483,12 @@ export function PromptFormModal({
                 {copiedPrompt ? (
                   <>
                     <Check className="h-3.5 w-3.5" />
-                    <span>کپی شد</span>
+                    <span className="hidden sm:inline">کپی شد</span>
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    <span>کپی پرامپت</span>
+                    <span className="hidden sm:inline">کپی پرامپت</span>
                   </>
                 )}
               </button>

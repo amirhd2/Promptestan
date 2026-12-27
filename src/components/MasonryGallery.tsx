@@ -254,9 +254,9 @@ function GalleryCard({
         </h2>
       </button>
 
-      {/* Admin Controls */}
+      {/* Admin Controls (hidden on mobile portrait; available inside opened record) */}
       {isAdmin && (
-        <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 opacity-100 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+        <div className="absolute top-2.5 left-2.5 z-20 hidden items-center gap-1.5 opacity-0 transition-opacity duration-150 sm:flex sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
           <button
             type="button"
             onClick={(e) => {

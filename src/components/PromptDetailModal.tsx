@@ -15,6 +15,7 @@ import {
   getPromptImages,
   scrollCarouselToIndex,
 } from '../lib/promptImages';
+import { lockBodyScroll } from '../lib/scrollLock';
 import { PromptItem } from '../types';
 import { FullscreenImageViewer } from './FullscreenImageViewer';
 
@@ -41,9 +42,18 @@ export function PromptDetailModal({
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [fullscreenIndex, setFullscreenIndex] = useState<number | null>(null);
+  const [dismissOffsetY, setDismissOffsetY] = useState(0);
+  const [isDismissDragging, setIsDismissDragging] = useState(false);
+  const [isDismissClosing, setIsDismissClosing] = useState(false);
+
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const imageAreaRef = useRef<HTMLDivElement>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const dismissTimerRef = useRef<number | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const didSwipeDismissRef = useRef(false);
 
   const images = useMemo(() => (prompt ? getPromptImages(prompt) : []), [prompt]);
   const isMulti = images.length > 1;
@@ -52,6 +62,14 @@ export function PromptDetailModal({
     setCopied(false);
     setBrokenImages({});
     setFullscreenIndex(null);
+    setDismissOffsetY(0);
+    setIsDismissDragging(false);
+    setIsDismissClosing(false);
+    didSwipeDismissRef.current = false;
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
     const clamped = Math.max(0, Math.min(Math.max(0, images.length - 1), initialImageIndex));
     setActiveIndex(clamped);
 
@@ -71,8 +89,123 @@ export function PromptDetailModal({
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
     };
   }, []);
+
+  // Strictly lock background page scroll while record modal is open
+  useEffect(() => {
+    if (!prompt) return;
+    return lockBodyScroll();
+  }, [prompt]);
+
+  // Prevent touch-drag on the dark backdrop from chaining to background page
+  useEffect(() => {
+    if (!prompt) return;
+    const backdrop = backdropRef.current;
+    if (!backdrop) return;
+    const preventBackdropScroll = (e: TouchEvent) => {
+      if (e.target === backdrop) {
+        e.preventDefault();
+      }
+    };
+    backdrop.addEventListener('touchmove', preventBackdropScroll, { passive: false });
+    return () => backdrop.removeEventListener('touchmove', preventBackdropScroll);
+  }, [prompt]);
+
+  // Swipe down on the image area to close the record modal
+  useEffect(() => {
+    if (!prompt) return;
+    const area = imageAreaRef.current;
+    if (!area) return;
+
+    let active = false;
+    let decided = false;
+    let dismissing = false;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || fullscreenIndex !== null) {
+        active = false;
+        return;
+      }
+      const scrollTop = scrollRef.current?.scrollTop ?? 0;
+      if (scrollTop > 2) {
+        active = false;
+        return;
+      }
+      active = true;
+      decided = false;
+      dismissing = false;
+      didSwipeDismissRef.current = false;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startTime = Date.now();
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (!decided && Math.hypot(dx, dy) > 8) {
+        decided = true;
+        if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          dismissing = true;
+          didSwipeDismissRef.current = true;
+          setIsDismissDragging(true);
+        } else {
+          active = false;
+          return;
+        }
+      }
+
+      if (dismissing) {
+        e.preventDefault();
+        setDismissOffsetY(Math.max(0, dy));
+      }
+    };
+
+    const finishTouch = (e: TouchEvent) => {
+      if (!active) return;
+      active = false;
+      if (!dismissing) return;
+      dismissing = false;
+      setIsDismissDragging(false);
+
+      const touch = e.changedTouches[0];
+      const dy = touch ? Math.max(0, touch.clientY - startY) : 0;
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const vy = dy / elapsed;
+
+      if (dy > 90 || (dy > 45 && vy > 0.45)) {
+        setIsDismissClosing(true);
+        setDismissOffsetY(window.innerHeight * 0.65);
+        dismissTimerRef.current = window.setTimeout(() => {
+          dismissTimerRef.current = null;
+          onClose();
+        }, 180);
+      } else {
+        setDismissOffsetY(0);
+      }
+    };
+
+    area.addEventListener('touchstart', onTouchStart, { passive: true });
+    area.addEventListener('touchmove', onTouchMove, { passive: false });
+    area.addEventListener('touchend', finishTouch, { passive: true });
+    area.addEventListener('touchcancel', finishTouch, { passive: true });
+
+    return () => {
+      area.removeEventListener('touchstart', onTouchStart);
+      area.removeEventListener('touchmove', onTouchMove);
+      area.removeEventListener('touchend', finishTouch);
+      area.removeEventListener('touchcancel', finishTouch);
+    };
+  }, [prompt, fullscreenIndex, onClose]);
 
   const goToSlide = (targetIdx: number) => {
     const bounded = Math.max(0, Math.min(images.length - 1, targetIdx));
@@ -131,26 +264,42 @@ export function PromptDetailModal({
     }
   };
 
+  const backdropAlpha = isDismissClosing
+    ? 0
+    : dismissOffsetY > 0
+      ? Math.max(0.18, 0.75 - dismissOffsetY / 520)
+      : 0.75;
+
   return (
     <div
+      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="prompt-detail-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-3 backdrop-blur-sm sm:p-6"
+      style={{
+        backgroundColor: `rgba(9, 9, 11, ${backdropAlpha})`,
+        transition: isDismissDragging ? 'none' : 'background-color 180ms ease-out',
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center overscroll-none p-3 backdrop-blur-sm sm:p-6"
       onClick={onClose}
     >
       <div
+        style={{
+          transform: dismissOffsetY > 0 ? `translate3d(0, ${dismissOffsetY}px, 0)` : undefined,
+          opacity: isDismissClosing ? 0.35 : 1,
+          transition: isDismissDragging ? 'none' : 'transform 180ms ease-out, opacity 180ms ease-out',
+        }}
         className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Close & Admin Bar */}
         <div className="flex items-center justify-between gap-4 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800 sm:px-6">
-          <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>{categoryName}</span>
+          <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="truncate">{categoryName}</span>
             {isMulti && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
+                <span className="shrink-0 tabular-nums">
                   تصویر {(activeIndex + 1).toLocaleString('fa-IR')} از{' '}
                   {images.length.toLocaleString('fa-IR')}
                 </span>
@@ -158,24 +307,28 @@ export function PromptDetailModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {isAdmin && (
               <>
                 <button
                   type="button"
                   onClick={() => onEdit(prompt)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  aria-label="ویرایش"
+                  title="ویرایش"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800 sm:w-auto sm:gap-1.5 sm:px-3"
                 >
-                  <Pencil className="h-3.5 w-3.5" />
-                  <span>ویرایش</span>
+                  <Pencil className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">ویرایش</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onDelete(prompt)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 px-3 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                  aria-label="حذف"
+                  title="حذف"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50 sm:w-auto sm:gap-1.5 sm:px-3"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>حذف</span>
+                  <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">حذف</span>
                 </button>
               </>
             )}
@@ -184,7 +337,8 @@ export function PromptDetailModal({
               type="button"
               onClick={onClose}
               aria-label="بستن"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              title="بستن"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-red-600 text-white shadow-sm transition-colors hover:bg-red-700 active:scale-95"
             >
               <X className="h-5 w-5" />
             </button>
@@ -192,9 +346,15 @@ export function PromptDetailModal({
         </div>
 
         {/* Scrollable Content: Full Image Carousel on Top, Prompt Below */}
-        <div className="overflow-y-auto p-4 sm:p-6">
+        <div
+          ref={scrollRef}
+          className="overflow-y-auto overscroll-contain p-4 sm:p-6"
+        >
           {/* Full Image Display / Multi-image Horizontal Carousel */}
-          <div className="relative overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-950">
+          <div
+            ref={imageAreaRef}
+            className="relative overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-950"
+          >
             <div
               ref={carouselRef}
               onScroll={isMulti ? handleScroll : undefined}
@@ -219,6 +379,10 @@ export function PromptDetailModal({
                         pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
                       }}
                       onClick={(e) => {
+                        if (didSwipeDismissRef.current) {
+                          didSwipeDismissRef.current = false;
+                          return;
+                        }
                         const start = pointerDownPosRef.current;
                         pointerDownPosRef.current = null;
                         if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
@@ -322,8 +486,9 @@ export function PromptDetailModal({
               <button
                 type="button"
                 onClick={handleCopy}
-                aria-label="کپی متن پرامپت"
-                className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium transition-colors sm:text-sm ${
+                aria-label={copied ? 'کپی شد' : 'کپی متن پرامپت'}
+                title={copied ? 'کپی شد!' : 'کپی پرامپت'}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-medium transition-colors sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm ${
                   copied
                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                     : 'bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white'
@@ -332,12 +497,12 @@ export function PromptDetailModal({
                 {copied ? (
                   <>
                     <Check className="h-4 w-4" />
-                    <span>کپی شد!</span>
+                    <span className="hidden sm:inline">کپی شد!</span>
                   </>
                 ) : (
                   <>
                     <Copy className="h-4 w-4" />
-                    <span>کپی پرامپت</span>
+                    <span className="hidden sm:inline">کپی پرامپت</span>
                   </>
                 )}
               </button>

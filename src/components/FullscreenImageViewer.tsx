@@ -15,6 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { lockBodyScroll } from '../lib/scrollLock';
 import { PromptImage } from '../types';
 
 interface FullscreenImageViewerProps {
@@ -36,6 +37,8 @@ const DOUBLE_TAP_SCALE = 2.5;
 const DOUBLE_TAP_DELAY = 280;
 const DOUBLE_TAP_DIST = 26;
 const SWIPE_THRESHOLD = 55;
+const DISMISS_THRESHOLD = 90;
+const DISMISS_VELOCITY = 0.45;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -66,11 +69,14 @@ export function FullscreenImageViewer({
   const [scale, setScale] = useState(1);
   const [translate, setTranslate] = useState<Point>({ x: 0, y: 0 });
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [dismissOffsetY, setDismissOffsetY] = useState(0);
+  const [isDismissing, setIsDismissing] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const dismissTimerRef = useRef<number | null>(null);
 
   const scaleRef = useRef(scale);
   const translateRef = useRef(translate);
@@ -78,12 +84,13 @@ export function FullscreenImageViewer({
   translateRef.current = translate;
 
   const gestureRef = useRef<{
-    mode: 'none' | 'pan' | 'pinch' | 'swipe';
+    mode: 'none' | 'pan' | 'pinch' | 'pending' | 'swipe-x' | 'dismiss-y';
     startDist: number;
     startScale: number;
     startMid: Point;
     startTranslate: Point;
     startPointer: Point;
+    startTime: number;
     moved: boolean;
   }>({
     mode: 'none',
@@ -92,6 +99,7 @@ export function FullscreenImageViewer({
     startMid: { x: 0, y: 0 },
     startTranslate: { x: 0, y: 0 },
     startPointer: { x: 0, y: 0 },
+    startTime: 0,
     moved: false,
   });
 
@@ -110,6 +118,8 @@ export function FullscreenImageViewer({
     setScale(1);
     setTranslate({ x: 0, y: 0 });
     setSwipeOffsetX(0);
+    setDismissOffsetY(0);
+    setIsDismissing(false);
     setIsInteracting(false);
   }, []);
 
@@ -176,6 +186,10 @@ export function FullscreenImageViewer({
 
   useEffect(() => {
     if (!open) return;
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
     const bounded = clamp(initialIndex, 0, Math.max(0, images.length - 1));
     setActiveIndex(bounded);
     setBrokenImages({});
@@ -183,12 +197,16 @@ export function FullscreenImageViewer({
   }, [open, initialIndex, images.length, resetTransform]);
 
   useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = prevOverflow;
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
     };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    return lockBodyScroll();
   }, [open]);
 
   useEffect(() => {
@@ -233,6 +251,7 @@ export function FullscreenImageViewer({
   const currentImage = images[clamp(activeIndex, 0, images.length - 1)];
 
   const handleTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (isDismissing) return;
     if (e.touches.length === 2) {
       const dist = getTouchDistance(e.touches[0], e.touches[1]);
       const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
@@ -243,21 +262,24 @@ export function FullscreenImageViewer({
         startMid: mid,
         startTranslate: translateRef.current,
         startPointer: mid,
+        startTime: Date.now(),
         moved: true,
       };
       setSwipeOffsetX(0);
+      setDismissOffsetY(0);
       setIsInteracting(true);
       lastTapRef.current = null;
     } else if (e.touches.length === 1) {
       const touch = e.touches[0];
       const point = { x: touch.clientX, y: touch.clientY };
       gestureRef.current = {
-        mode: scaleRef.current > 1 ? 'pan' : isMulti ? 'swipe' : 'none',
+        mode: scaleRef.current > 1.02 ? 'pan' : 'pending',
         startDist: 0,
         startScale: scaleRef.current,
         startMid: point,
         startTranslate: translateRef.current,
         startPointer: point,
+        startTime: Date.now(),
         moved: false,
       };
       setIsInteracting(true);
@@ -265,6 +287,7 @@ export function FullscreenImageViewer({
   };
 
   const handleTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (isDismissing) return;
     const g = gestureRef.current;
 
     if (e.touches.length === 2) {
@@ -278,8 +301,11 @@ export function FullscreenImageViewer({
           startMid: mid,
           startTranslate: translateRef.current,
           startPointer: mid,
+          startTime: Date.now(),
           moved: true,
         };
+        setSwipeOffsetX(0);
+        setDismissOffsetY(0);
         setIsInteracting(true);
         return;
       }
@@ -311,13 +337,25 @@ export function FullscreenImageViewer({
         g.moved = true;
       }
 
+      if (g.mode === 'pending' && Math.hypot(dx, dy) > 8) {
+        if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          g.mode = 'dismiss-y';
+        } else if (isMulti && Math.abs(dx) > Math.abs(dy)) {
+          g.mode = 'swipe-x';
+        }
+      }
+
       if (g.mode === 'pan') {
         const next = clampTranslate(
           { x: g.startTranslate.x + dx, y: g.startTranslate.y + dy },
           scaleRef.current,
         );
         setTranslate(next);
-      } else if (g.mode === 'swipe') {
+      } else if (g.mode === 'dismiss-y') {
+        const nextY = Math.max(0, dy);
+        setDismissOffsetY(nextY);
+        setSwipeOffsetX(dx * 0.25);
+      } else if (g.mode === 'swipe-x') {
         // Apply light resistance at outer edges in RTL (right drag = next, left drag = prev)
         const atNextEdge = activeIndex === images.length - 1 && dx > 0;
         const atPrevEdge = activeIndex === 0 && dx < 0;
@@ -328,17 +366,19 @@ export function FullscreenImageViewer({
   };
 
   const handleTouchEnd = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (isDismissing) return;
     const g = gestureRef.current;
 
     if (e.touches.length === 1 && g.mode === 'pinch') {
       const touch = e.touches[0];
       gestureRef.current = {
-        mode: scaleRef.current > 1 ? 'pan' : 'none',
+        mode: scaleRef.current > 1.02 ? 'pan' : 'none',
         startDist: 0,
         startScale: scaleRef.current,
         startMid: { x: touch.clientX, y: touch.clientY },
         startTranslate: translateRef.current,
         startPointer: { x: touch.clientX, y: touch.clientY },
+        startTime: Date.now(),
         moved: true,
       };
       return;
@@ -350,7 +390,24 @@ export function FullscreenImageViewer({
 
     if (g.mode === 'pinch' && scaleRef.current <= 1.04) {
       resetTransform();
-    } else if (g.mode === 'swipe') {
+    } else if (g.mode === 'dismiss-y') {
+      const touch = e.changedTouches[0];
+      const dy = touch ? Math.max(0, touch.clientY - g.startPointer.y) : 0;
+      const elapsed = Math.max(1, Date.now() - g.startTime);
+      const vy = dy / elapsed;
+      if (dy > DISMISS_THRESHOLD || (dy > 45 && vy > DISMISS_VELOCITY)) {
+        setIsDismissing(true);
+        setDismissOffsetY(window.innerHeight * 0.6);
+        dismissTimerRef.current = window.setTimeout(() => {
+          dismissTimerRef.current = null;
+          onClose();
+        }, 180);
+        gestureRef.current.mode = 'none';
+        return;
+      }
+      setDismissOffsetY(0);
+      setSwipeOffsetX(0);
+    } else if (g.mode === 'swipe-x') {
       const touch = e.changedTouches[0];
       const dx = touch ? touch.clientX - g.startPointer.x : 0;
       if (dx > SWIPE_THRESHOLD && activeIndex < images.length - 1) {
@@ -436,17 +493,39 @@ export function FullscreenImageViewer({
   };
 
   const zoomPercent = Math.round(scale * 100);
+  const dismissScale = dismissOffsetY > 0 ? Math.max(0.76, 1 - dismissOffsetY / 1100) : 1;
+  const effectiveScale = scale * dismissScale;
+  const backdropAlpha = isDismissing
+    ? 0
+    : dismissOffsetY > 0
+      ? clamp(0.96 - dismissOffsetY / 420, 0.18, 0.96)
+      : 0.96;
+  const chromeOpacity = isDismissing
+    ? 0
+    : dismissOffsetY > 0
+      ? clamp(1 - dismissOffsetY / 220, 0, 1)
+      : 1;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title ? `نمایش تمام‌صفحه: ${title}` : 'نمایش تمام‌صفحه تصویر'}
-      className="fixed inset-0 z-[70] flex flex-col bg-zinc-950/96 backdrop-blur-sm"
+      style={{
+        backgroundColor: `rgba(9, 9, 11, ${backdropAlpha})`,
+        transition: isInteracting ? 'none' : 'background-color 180ms ease-out',
+      }}
+      className="fixed inset-0 z-[70] flex flex-col overscroll-none backdrop-blur-sm"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Top Toolbar */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] sm:px-5">
+      <div
+        style={{
+          opacity: chromeOpacity,
+          transition: isInteracting ? 'none' : 'opacity 180ms ease-out',
+        }}
+        className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] sm:px-5"
+      >
         <div className="min-w-0 flex-1">
           {isMulti ? (
             <span className="text-sm font-medium text-zinc-100 tabular-nums">
@@ -541,15 +620,16 @@ export function FullscreenImageViewer({
               setBrokenImages((prev) => ({ ...prev, [currentImage.id]: true }))
             }
             style={{
-              transform: `translate3d(${translate.x + swipeOffsetX}px, ${translate.y}px, 0) scale(${scale})`,
-              transition: isInteracting ? 'none' : 'transform 180ms ease-out',
+              transform: `translate3d(${translate.x + swipeOffsetX}px, ${translate.y + dismissOffsetY}px, 0) scale(${effectiveScale})`,
+              opacity: isDismissing ? 0.25 : 1,
+              transition: isInteracting ? 'none' : 'transform 180ms ease-out, opacity 180ms ease-out',
             }}
             className="max-h-full max-w-full object-contain will-change-transform"
           />
         )}
 
         {/* RTL Prev/Next Controls when not zoomed in */}
-        {isMulti && scale <= 1.05 && (
+        {isMulti && scale <= 1.05 && dismissOffsetY === 0 && (
           <>
             {activeIndex > 0 && (
               <button
@@ -583,7 +663,13 @@ export function FullscreenImageViewer({
 
       {/* Bottom Thumbnail Strip for Multi-Image Records */}
       {isMulti && (
-        <div className="shrink-0 border-t border-white/10 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-5">
+        <div
+          style={{
+            opacity: chromeOpacity,
+            transition: isInteracting ? 'none' : 'opacity 180ms ease-out',
+          }}
+          className="shrink-0 border-t border-white/10 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-5"
+        >
           <div className="no-scrollbar mx-auto flex w-fit max-w-full items-center gap-2 overflow-x-auto">
             {images.map((img, idx) => (
               <button
