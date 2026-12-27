@@ -23,4 +23,59 @@ if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.st
   });
 }
 
+// Lock browser-level 2-finger pinch-zoom everywhere across the app while keeping:
+// 1. Custom JS image zoom inside FullscreenImageViewer (events still reach React handlers)
+// 2. Native iOS 3-finger spread/pinch paste/copy/undo gestures inside text inputs
+function installPinchZoomLock() {
+  if (typeof document === 'undefined') return;
+
+  let hasHadThreeTouches = false;
+
+  const trackTouches = (e: TouchEvent) => {
+    if (e.touches.length >= 3) {
+      hasHadThreeTouches = true;
+    } else if (e.touches.length === 0 || (e.type === 'touchstart' && e.touches.length === 1)) {
+      hasHadThreeTouches = false;
+    }
+  };
+
+  document.addEventListener('touchstart', trackTouches, { passive: true, capture: true });
+  document.addEventListener('touchend', trackTouches, { passive: true, capture: true });
+  document.addEventListener('touchcancel', trackTouches, { passive: true, capture: true });
+
+  document.addEventListener(
+    'touchmove',
+    (e: TouchEvent) => {
+      if (e.touches.length >= 3) {
+        hasHadThreeTouches = true;
+        return;
+      }
+      if (e.touches.length === 2 && !hasHadThreeTouches) {
+        e.preventDefault();
+      }
+    },
+    { passive: false, capture: true },
+  );
+
+  const preventSafariGesture = (e: Event) => {
+    if (hasHadThreeTouches) return;
+    e.preventDefault();
+  };
+  document.addEventListener('gesturestart', preventSafariGesture, { passive: false, capture: true });
+  document.addEventListener('gesturechange', preventSafariGesture, { passive: false, capture: true });
+  document.addEventListener('gestureend', preventSafariGesture, { passive: false, capture: true });
+
+  document.addEventListener(
+    'wheel',
+    (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    },
+    { passive: false, capture: true },
+  );
+}
+
+installPinchZoomLock();
+
 createRoot(document.getElementById('root')!).render(<App />);
