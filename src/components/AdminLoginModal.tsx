@@ -86,7 +86,8 @@ export function AdminLoginModal({
             type="button"
             onClick={onClose}
             aria-label="بستن"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+            title="بستن"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-red-600 text-white shadow-sm transition-colors hover:bg-red-700 active:scale-95"
           >
             <X className="h-5 w-5" />
           </button>
