@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   ImageOff,
+  Maximize2,
   Pencil,
   Trash2,
   X,
@@ -15,6 +16,7 @@ import {
   scrollCarouselToIndex,
 } from '../lib/promptImages';
 import { PromptItem } from '../types';
+import { FullscreenImageViewer } from './FullscreenImageViewer';
 
 interface PromptDetailModalProps {
   prompt: PromptItem | null;
@@ -38,8 +40,10 @@ export function PromptDetailModal({
   const [copied, setCopied] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [activeIndex, setActiveIndex] = useState(0);
+  const [fullscreenIndex, setFullscreenIndex] = useState<number | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const images = useMemo(() => (prompt ? getPromptImages(prompt) : []), [prompt]);
   const isMulti = images.length > 1;
@@ -47,6 +51,7 @@ export function PromptDetailModal({
   useEffect(() => {
     setCopied(false);
     setBrokenImages({});
+    setFullscreenIndex(null);
     const clamped = Math.max(0, Math.min(Math.max(0, images.length - 1), initialImageIndex));
     setActiveIndex(clamped);
 
@@ -78,7 +83,7 @@ export function PromptDetailModal({
   };
 
   useEffect(() => {
-    if (!prompt) return;
+    if (!prompt || fullscreenIndex !== null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -92,7 +97,7 @@ export function PromptDetailModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [prompt, onClose, isMulti, activeIndex, images.length]);
+  }, [prompt, fullscreenIndex, onClose, isMulti, activeIndex, images.length]);
 
   if (!prompt) return null;
 
@@ -208,19 +213,48 @@ export function PromptDetailModal({
                       <span className="text-sm">تصویر در دسترس نیست</span>
                     </div>
                   ) : (
-                    <img
-                      src={img.dataUrl}
-                      alt={`${prompt.title} - تصویر ${idx + 1}`}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setBrokenImages((prev) => ({ ...prev, [img.id]: true }))
-                      }
-                      className="max-h-[60vh] w-auto max-w-full object-contain"
-                    />
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+                      }}
+                      onClick={(e) => {
+                        const start = pointerDownPosRef.current;
+                        pointerDownPosRef.current = null;
+                        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+                          return;
+                        }
+                        setFullscreenIndex(idx);
+                      }}
+                      aria-label={`باز کردن تصویر ${idx + 1} به صورت تمام‌صفحه`}
+                      className="flex w-full cursor-zoom-in items-center justify-center focus:outline-none"
+                    >
+                      <img
+                        src={img.dataUrl}
+                        alt={`${prompt.title} - تصویر ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, [img.id]: true }))
+                        }
+                        className="max-h-[60vh] w-auto max-w-full object-contain"
+                      />
+                    </button>
                   )}
                 </div>
               ))}
             </div>
+
+            {!brokenImages[images[activeIndex]?.id] && (
+              <button
+                type="button"
+                onClick={() => setFullscreenIndex(activeIndex)}
+                aria-label="نمایش تمام‌صفحه و بزرگ‌نمایی"
+                className="absolute top-3 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-zinc-950/60 text-white shadow-sm backdrop-blur-xs transition-colors hover:bg-zinc-950/85"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+            )}
 
             {isMulti && (
               <>
@@ -274,30 +308,22 @@ export function PromptDetailModal({
             </div>
           )}
 
-          {/* Title + Prompt Text + Copy Action */}
-          <div className="mt-5 space-y-4">
-            <h2
-              id="prompt-detail-title"
-              dir="auto"
-              className="text-lg font-bold leading-snug text-zinc-900 dark:text-zinc-50 sm:text-xl"
-            >
-              {prompt.title}
-            </h2>
-
-            <div className="rounded-xl border border-zinc-200 bg-stone-50 p-4 dark:border-zinc-800 dark:bg-zinc-950/70">
-              <p
+          {/* Title + Copy Action (left of title, above prompt text) + Prompt Text */}
+          <div className="mt-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <h2
+                id="prompt-detail-title"
                 dir="auto"
-                className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-800 select-text dark:text-zinc-200 sm:text-base"
+                className="min-w-0 flex-1 text-lg font-bold leading-snug text-zinc-900 dark:text-zinc-50 sm:text-xl"
               >
-                {prompt.prompt}
-              </p>
-            </div>
+                {prompt.title}
+              </h2>
 
-            <div className="flex items-center justify-end">
               <button
                 type="button"
                 onClick={handleCopy}
-                className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-6 text-sm font-medium transition-colors sm:w-auto ${
+                aria-label="کپی متن پرامپت"
+                className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium transition-colors sm:text-sm ${
                   copied
                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                     : 'bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white'
@@ -311,14 +337,31 @@ export function PromptDetailModal({
                 ) : (
                   <>
                     <Copy className="h-4 w-4" />
-                    <span>کپی متن پرامپت</span>
+                    <span>کپی پرامپت</span>
                   </>
                 )}
               </button>
             </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-stone-50 p-4 dark:border-zinc-800 dark:bg-zinc-950/70">
+              <p
+                dir="auto"
+                className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-800 select-text dark:text-zinc-200 sm:text-base"
+              >
+                {prompt.prompt}
+              </p>
+            </div>
           </div>
         </div>
       </div>
+
+      <FullscreenImageViewer
+        open={fullscreenIndex !== null}
+        images={images}
+        initialIndex={fullscreenIndex ?? 0}
+        title={prompt.title}
+        onClose={() => setFullscreenIndex(null)}
+      />
     </div>
   );
 }

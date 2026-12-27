@@ -1,7 +1,9 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
   ImagePlus,
   Loader2,
@@ -18,6 +20,7 @@ import {
 } from '../lib/imageUtils';
 import { getPromptImages } from '../lib/promptImages';
 import { Category, ImageQualityPreset, PromptImage, PromptItem } from '../types';
+import { FullscreenImageViewer } from './FullscreenImageViewer';
 
 interface PromptFormModalProps {
   open: boolean;
@@ -48,7 +51,8 @@ export function PromptFormModal({
   const [promptText, setPromptText] = useState('');
   const [categoryId, setCategoryId] = useState<string>('');
   const [images, setImages] = useState<PromptImage[]>([]);
-  const [previewImage, setPreviewImage] = useState<PromptImage | null>(null);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [uploadSummary, setUploadSummary] = useState<{
     count: number;
     before: number;
@@ -73,7 +77,8 @@ export function PromptFormModal({
       setCategoryId(defaultCategoryId || (categories[0]?.id ?? ''));
       setImages([]);
     }
-    setPreviewImage(null);
+    setPreviewIndex(null);
+    setCopiedPrompt(false);
     setUploadSummary(null);
     setError('');
     setIsDragging(false);
@@ -81,19 +86,15 @@ export function PromptFormModal({
   }, [open, editingPrompt, defaultCategoryId, categories]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || previewIndex !== null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (previewImage) {
-          setPreviewImage(null);
-        } else {
-          onClose();
-        }
+        onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, previewImage]);
+  }, [open, onClose, previewIndex]);
 
   if (!open) return null;
 
@@ -150,8 +151,26 @@ export function PromptFormModal({
 
   const handleRemoveImage = (id: string) => {
     setImages((prev) => prev.filter((img) => img.id !== id));
-    if (previewImage?.id === id) {
-      setPreviewImage(null);
+    setPreviewIndex(null);
+  };
+
+  const handleCopyPrompt = async () => {
+    if (!promptText.trim()) return;
+    try {
+      await navigator.clipboard.writeText(promptText);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = promptText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2000);
     }
   };
 
@@ -317,9 +336,9 @@ export function PromptFormModal({
                   >
                     <button
                       type="button"
-                      onClick={() => setPreviewImage(img)}
-                      className="block aspect-square w-full overflow-hidden"
-                      title="مشاهده تصویر"
+                      onClick={() => setPreviewIndex(idx)}
+                      className="block aspect-square w-full cursor-zoom-in overflow-hidden"
+                      title="مشاهده تمام‌صفحه"
                     >
                       <img
                         src={img.dataUrl}
@@ -360,7 +379,7 @@ export function PromptFormModal({
                     <div className="flex items-center justify-between border-t border-zinc-200/80 bg-white px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
                       <button
                         type="button"
-                        onClick={() => setPreviewImage(img)}
+                        onClick={() => setPreviewIndex(idx)}
                         aria-label={`مشاهده تصویر ${idx + 1}`}
                         className="inline-flex h-6 items-center gap-1 rounded px-1 text-[11px] text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                       >
@@ -442,12 +461,36 @@ export function PromptFormModal({
 
           {/* Prompt Text */}
           <div>
-            <label
-              htmlFor="prompt-body-input"
-              className="mb-1.5 block text-sm font-medium text-zinc-800 dark:text-zinc-200"
-            >
-              متن پرامپت
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="prompt-body-input"
+                className="block text-sm font-medium text-zinc-800 dark:text-zinc-200"
+              >
+                متن پرامپت
+              </label>
+              <button
+                type="button"
+                disabled={!promptText.trim()}
+                onClick={handleCopyPrompt}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                  copiedPrompt
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700'
+                }`}
+              >
+                {copiedPrompt ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>کپی شد</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>کپی پرامپت</span>
+                  </>
+                )}
+              </button>
+            </div>
             <textarea
               id="prompt-body-input"
               rows={5}
@@ -485,37 +528,13 @@ export function PromptFormModal({
         </form>
       </div>
 
-      {/* Inline Full-Image Preview Overlay */}
-      {previewImage && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="پیش‌نمایش کامل تصویر"
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/88 p-4 backdrop-blur-sm"
-          onClick={(e) => {
-            e.stopPropagation();
-            setPreviewImage(null);
-          }}
-        >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPreviewImage(null);
-            }}
-            aria-label="بستن پیش‌نمایش"
-            className="absolute top-4 left-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-zinc-900/80 text-white hover:bg-zinc-800"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <img
-            src={previewImage.dataUrl}
-            alt="پیش‌نمایش کامل"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[88vh] max-w-full rounded-xl object-contain shadow-2xl"
-          />
-        </div>
-      )}
+      <FullscreenImageViewer
+        open={previewIndex !== null}
+        images={images}
+        initialIndex={previewIndex ?? 0}
+        title={title.trim() || 'پیش‌نمایش تصاویر'}
+        onClose={() => setPreviewIndex(null)}
+      />
     </div>
   );
 }

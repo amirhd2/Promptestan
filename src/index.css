@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Vazirmatn", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Vazirmatn", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Vazirmatn", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Vazirmatn", monospace;
 }
 
 @layer base {
@@ -14,7 +14,16 @@
     text-size-adjust: 100%;
   }
 
-  /* Prevent automatic viewport zoom when focusing inputs on mobile & tablet */
+  /* Ensure full native editing, selection & iOS 3-finger copy/paste/undo gestures */
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+    touch-action: auto;
+  }
+
+  /* Prevent automatic viewport zoom when focusing inputs on mobile & tablet without blocking multi-touch gestures */
   @media (pointer: coarse), (max-width: 1024px) {
     input,
     textarea,
