@@ -1,13 +1,16 @@
-import { Lock, Moon, Settings2, Sun } from 'lucide-react';
+import { MouseEvent, useEffect, useRef, useState } from 'react';
+import { Moon, Search, Sun, User, UserCheck, X } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   theme: ThemeMode;
-  onToggleTheme: () => void;
+  onToggleTheme: (originEl: HTMLElement | null) => void;
   isAdmin: boolean;
   onOpenAdminLogin: () => void;
   onOpenAdminPanel: () => void;
+  searchQuery: string;
+  onSearchChange: (val: string) => void;
 }
 
 export function Header({
@@ -16,10 +19,49 @@ export function Header({
   isAdmin,
   onOpenAdminLogin,
   onOpenAdminPanel,
+  searchQuery,
+  onSearchChange,
 }: HeaderProps) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isExpanded = searchOpen || searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node) &&
+        searchQuery.trim().length === 0
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isExpanded, searchQuery]);
+
+  const handleOpenSearch = () => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  };
+
+  const handleCloseSearch = () => {
+    onSearchChange('');
+    setSearchOpen(false);
+    inputRef.current?.blur();
+  };
+
+  const handleThemeClick = (e: MouseEvent<HTMLButtonElement>) => {
+    onToggleTheme(e.currentTarget);
+  };
+
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-stone-50/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90">
-      <div className="mx-auto flex h-14 max-w-[1680px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6 lg:px-8">
+      <div className="relative mx-auto flex h-14 max-w-[1680px] items-center justify-between gap-3 px-4 sm:h-16 sm:px-6 lg:px-8">
         {/* Brand Wordmark */}
         <a
           href="#top"
@@ -27,7 +69,9 @@ export function Header({
             e.preventDefault();
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 dark:text-zinc-50 sm:text-xl"
+          className={`inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 transition-opacity duration-200 dark:text-zinc-50 sm:text-xl ${
+            isExpanded ? 'max-sm:pointer-events-none max-sm:opacity-0' : 'opacity-100'
+          }`}
         >
           <img
             src="./assets/aistudio/android-chrome-192x192_dcc00ba9.png"
@@ -38,38 +82,105 @@ export function Header({
         </a>
 
         {/* Primary Controls */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <PWAInstallButton />
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
-            title={theme === 'dark' ? 'تم روشن' : 'تم تاریک'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+        <div className="flex items-center gap-2 shrink-0 sm:gap-2.5">
+          {/* Search Unroll Control */}
+          <div
+            ref={searchContainerRef}
+            className={`transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isExpanded
+                ? 'max-sm:absolute max-sm:inset-x-4 max-sm:top-1/2 max-sm:z-20 max-sm:-translate-y-1/2 sm:relative sm:w-64 md:w-80 lg:w-96'
+                : 'relative h-10 w-10'
+            }`}
           >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+            <div
+              className={`relative flex h-10 w-full items-center overflow-hidden rounded-full border bg-white transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-zinc-900 ${
+                isExpanded
+                  ? 'border-zinc-300 shadow-sm dark:border-zinc-700'
+                  : 'border-zinc-200 hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={isExpanded ? () => inputRef.current?.focus() : handleOpenSearch}
+                aria-label="جستجو در پرامپت‌ها"
+                title="جستجو"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-zinc-700 transition-colors hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:text-zinc-300 dark:hover:text-white"
+              >
+                <Search className="h-4.5 w-4.5" />
+              </button>
 
-          {isAdmin ? (
+              <input
+                ref={inputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    handleCloseSearch();
+                  }
+                }}
+                dir="auto"
+                tabIndex={isExpanded ? 0 : -1}
+                placeholder="جستجو در عنوان، متن یا دسته‌بندی..."
+                aria-label="جستجو در تمام دسته‌بندی‌ها"
+                className={`h-full min-w-0 flex-1 bg-transparent pl-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none transition-opacity duration-200 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                  isExpanded ? 'opacity-100' : 'pointer-events-none opacity-0'
+                }`}
+              />
+
+              {isExpanded && (
+                <button
+                  type="button"
+                  onClick={handleCloseSearch}
+                  aria-label="بستن جستجو"
+                  title="بستن جستجو"
+                  className="ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-xs transition-colors hover:bg-red-700 active:scale-95"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div
+            className={`flex items-center gap-2 transition-opacity duration-200 sm:gap-2.5 ${
+              isExpanded ? 'max-sm:pointer-events-none max-sm:opacity-0' : 'opacity-100'
+            }`}
+          >
+            <PWAInstallButton />
+
             <button
               type="button"
-              onClick={onOpenAdminPanel}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-zinc-900 px-4 text-sm font-medium text-white transition-colors hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 whitespace-nowrap shrink-0 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+              onClick={handleThemeClick}
+              aria-label={theme === 'dark' ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
+              title={theme === 'dark' ? 'تم روشن' : 'تم تاریک'}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
-              <Settings2 className="h-4 w-4" />
-              <span>مدیریت ادمین</span>
+              {theme === 'dark' ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenAdminLogin}
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 whitespace-nowrap shrink-0 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-            >
-              <Lock className="h-4 w-4" />
-              <span>ورود ادمین</span>
-            </button>
-          )}
+
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                aria-label="مدیریت ادمین"
+                title="مدیریت ادمین"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white transition-colors hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+              >
+                <UserCheck className="h-4.5 w-4.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAdminLogin}
+                aria-label="ورود ادمین"
+                title="ورود ادمین"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-800 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <User className="h-4.5 w-4.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </header>

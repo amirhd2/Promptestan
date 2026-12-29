@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
 import { AdminLoginModal } from './components/AdminLoginModal';
@@ -9,6 +9,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PromptDetailModal } from './components/PromptDetailModal';
 import { PromptFormModal } from './components/PromptFormModal';
 import { SearchAndFilter } from './components/SearchAndFilter';
+import { useElasticPull } from './hooks/useElasticPull';
 import { useFabScrollVisibility } from './hooks/useFabScrollVisibility';
 import {
   changeAdminPassword,
@@ -29,6 +30,7 @@ import {
   saveImageQualityPreset,
 } from './lib/imageUtils';
 import { computeArchiveStorageStats, getPromptImages } from './lib/promptImages';
+import { runThemeWipe } from './lib/themeWipe';
 import {
   BatchOptimizeProgress,
   Category,
@@ -70,6 +72,8 @@ export default function App() {
   // Admin & Modal states
   const [isAdmin, setIsAdmin] = useState<boolean>(getInitialAdminState);
   const isFabVisible = useFabScrollVisibility();
+  const elasticContentRef = useRef<HTMLDivElement>(null);
+  useElasticPull(elasticContentRef);
   const [imageQualityPreset, setImageQualityPreset] = useState<ImageQualityPreset>(
     loadImageQualityPreset,
   );
@@ -145,8 +149,9 @@ export default function App() {
     return prompts.filter((p) => p.categoryId === selectedCategoryId);
   }, [prompts, searchQuery, selectedCategoryId, categoryMap]);
 
-  const handleToggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  const handleToggleTheme = (originEl: HTMLElement | null) => {
+    const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    runThemeWipe(nextTheme, originEl, setTheme);
   };
 
   const handleVerifyAdmin = async (password: string): Promise<boolean> => {
@@ -437,8 +442,11 @@ export default function App() {
         isAdmin={isAdmin}
         onOpenAdminLogin={() => setLoginOpen(true)}
         onOpenAdminPanel={() => setAdminDrawerOpen(true)}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
       />
 
+      <div ref={elasticContentRef} className="will-change-transform">
       <main className="pb-24">
         <SearchAndFilter
           searchQuery={searchQuery}
@@ -507,6 +515,7 @@ export default function App() {
           )}
         </div>
       </main>
+      </div>
 
       {/* Bottom-Left Floating Add Button (Admin Only) */}
       {isAdmin && (

@@ -13,10 +13,27 @@
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
   }
 
   body {
     touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+  }
+
+  /* Crisp circular wipe for dark/light theme transitions */
+  html[data-theme-wiping="true"]::view-transition-old(root),
+  html[data-theme-wiping="true"]::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+
+  html[data-theme-wiping="true"]::view-transition-old(root) {
+    z-index: 1;
+  }
+
+  html[data-theme-wiping="true"]::view-transition-new(root) {
+    z-index: 2;
   }
 
   /* Ensure full native editing, selection & iOS 3-finger copy/paste/undo gestures without allowing 2-finger page zoom */
