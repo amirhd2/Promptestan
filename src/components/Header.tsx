@@ -93,10 +93,10 @@ export function Header({
             }`}
           >
             <div
-              className={`relative flex h-10 w-full items-center overflow-hidden rounded-full border bg-white transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-zinc-900 ${
+              className={`relative flex h-10 w-full items-center overflow-hidden rounded-full bg-white ring-1 ring-inset transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-zinc-900 ${
                 isExpanded
-                  ? 'border-zinc-300 shadow-sm dark:border-zinc-700'
-                  : 'border-zinc-200 hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800'
+                  ? 'shadow-sm ring-zinc-300 dark:ring-zinc-700'
+                  : 'ring-zinc-200 hover:bg-zinc-100 dark:ring-zinc-800 dark:hover:bg-zinc-800'
               }`}
             >
               <button
@@ -104,9 +104,9 @@ export function Header({
                 onClick={isExpanded ? () => inputRef.current?.focus() : handleOpenSearch}
                 aria-label="جستجو در پرامپت‌ها"
                 title="جستجو"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-zinc-700 transition-colors hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:text-zinc-300 dark:hover:text-white"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full p-0 text-zinc-700 transition-colors hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:text-zinc-300 dark:hover:text-white"
               >
-                <Search className="h-4.5 w-4.5" />
+                <Search className="h-[18px] w-[18px]" />
               </button>
 
               <input
@@ -123,8 +123,10 @@ export function Header({
                 tabIndex={isExpanded ? 0 : -1}
                 placeholder="جستجو در عنوان، متن یا دسته‌بندی..."
                 aria-label="جستجو در تمام دسته‌بندی‌ها"
-                className={`h-full min-w-0 flex-1 bg-transparent pl-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none transition-opacity duration-200 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-                  isExpanded ? 'opacity-100' : 'pointer-events-none opacity-0'
+                className={`h-full min-w-0 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none transition-opacity duration-200 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                  isExpanded
+                    ? 'flex-1 pl-2 opacity-100'
+                    : 'pointer-events-none w-0 flex-none p-0 opacity-0'
                 }`}
               />
 
@@ -154,9 +156,9 @@ export function Header({
               onClick={handleThemeClick}
               aria-label={theme === 'dark' ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
               title={theme === 'dark' ? 'تم روشن' : 'تم تاریک'}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white p-0 text-zinc-700 ring-1 ring-inset ring-zinc-200 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
-              {theme === 'dark' ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
+              {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </button>
 
             {isAdmin ? (
@@ -165,9 +167,9 @@ export function Header({
                 onClick={onOpenAdminPanel}
                 aria-label="مدیریت ادمین"
                 title="مدیریت ادمین"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white transition-colors hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-900 p-0 text-white transition-colors hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
               >
-                <UserCheck className="h-4.5 w-4.5" />
+                <UserCheck className="h-[18px] w-[18px]" />
               </button>
             ) : (
               <button
@@ -175,9 +177,9 @@ export function Header({
                 onClick={onOpenAdminLogin}
                 aria-label="ورود ادمین"
                 title="ورود ادمین"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-800 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white p-0 text-zinc-800 ring-1 ring-inset ring-zinc-200 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-zinc-800 dark:hover:bg-zinc-800"
               >
-                <User className="h-4.5 w-4.5" />
+                <User className="h-[18px] w-[18px]" />
               </button>
             )}
           </div>
